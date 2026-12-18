@@ -1,4 +1,4 @@
-name: Wonderland HEVC late-frame comparison (candidate first)
+name: Wonderland automatic speed adjustment comparison
 on:
   push:
     branches: [test/wonderland]
@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   probe:
+    name: ${{ matrix.platform }} (${{ matrix.first }} first)
     runs-on: windows-2022
     timeout-minutes: 25
     strategy:
@@ -14,10 +15,22 @@ jobs:
       matrix:
         include:
           - platform: Win32
+            first: baseline
             arch: x86
             digest: 8189505b593f25ff939f4a070135ec09f417d1d505012f79f43cbb247c7f21b2
             system: SysWOW64
           - platform: x64
+            first: baseline
+            arch: x64
+            digest: 0126982f47157bb86a6dbb43c4f332f7f98beba9ad552c19b65f9db2e7d4f186
+            system: System32
+          - platform: Win32
+            first: candidate
+            arch: x86
+            digest: 8189505b593f25ff939f4a070135ec09f417d1d505012f79f43cbb247c7f21b2
+            system: SysWOW64
+          - platform: x64
+            first: candidate
             arch: x64
             digest: 0126982f47157bb86a6dbb43c4f332f7f98beba9ad552c19b65f9db2e7d4f186
             system: System32
@@ -53,12 +66,14 @@ jobs:
           $ax = (Get-ChildItem lav -Recurse -Filter LAVVideo.ax | Select-Object -First 1).FullName
           if (!$ax -or (Start-Process $reg -ArgumentList "/s `"$ax`"" -Wait -PassThru).ExitCode) { throw 'LAV registration failed' }
           try {
-            foreach ($mode in @('candidate','baseline')) {
+            $order = @('baseline','candidate')
+            if ('${{ matrix.first }}' -eq 'candidate') { [array]::Reverse($order) }
+            foreach ($mode in $order) {
               if ($mode -eq 'baseline') { $env:TS_BASELINE = '1' } else { Remove-Item Env:TS_BASELINE -ErrorAction SilentlyContinue }
               Write-Host "Testing $mode"
               .\probe.exe (Resolve-Path sample.ts).Path
               if ($LASTEXITCODE) { throw 'Probe failed' }
-              foreach ($item in @('video','audio','pin')) {
+              foreach ($item in @('video','audio','pin','speed')) {
                 Move-Item "$item.csv" "$mode-$item.csv"
               }
               $rows = Import-Csv "$mode-pin.csv" -Header clock,delta,hevc,forced,late,early
@@ -71,5 +86,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: timing-${{ matrix.platform }}
+          name: timing-${{ matrix.platform }}-${{ matrix.first }}
           path: '*.csv'

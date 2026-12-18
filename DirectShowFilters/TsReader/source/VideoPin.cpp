@@ -528,13 +528,10 @@ HRESULT CVideoPin::FillBuffer(IMediaSample *pSample)
               LogDebug("vidPin : Video to render very late, flushing") ;
             }
 
-            // Dropping a compressed HEVC reference picture can damage later
-            // pictures. Allow file decoders more time to clear a transient backlog.
-            const bool hevcFile = buffer->GetVideoServiceType() == SERVICE_TYPE_VIDEO_HEVC &&
-                !m_pTsReaderFilter->IsTimeShifting() && !m_pTsReaderFilter->IsLiveTV() &&
-                !m_pTsReaderFilter->IsRTSP();
-            const double lateLimit = (ForcePresent || hevcFile) ? -1.0 : -0.3;
-            if ((fTime > lateLimit) && (fTime < (demux.m_dVidPTSJumpLimit + 1.0)))
+            //Discard late samples at start of play,
+            //and samples outside a sensible timing window during play 
+            //(helps with signal corruption recovery)
+            if ((fTime > (ForcePresent ? -1.0 : -0.3)) && (fTime < (demux.m_dVidPTSJumpLimit + 1.0))   )
             {
               if ((fTime > stallPoint) && (m_sampleCount > 10))
               {

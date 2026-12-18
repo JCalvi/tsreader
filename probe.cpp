@@ -14,15 +14,17 @@ public:
     Sink(HRESULT* hr,const char* path):CBaseRenderer(CLSID_NULL,L"Sample logger",nullptr,hr) {
         out=fopen(path,"w");
         if(!out) *hr=E_FAIL;
-        else fprintf(out,"wall_ms,pts_100ns,bytes,discontinuity,sync\n");
+        else fprintf(out,"wall_ms,pts_100ns,bytes,discontinuity,sync,clock_100ns\n");
     }
     ~Sink() { if(out) fclose(out); }
     HRESULT CheckMediaType(const CMediaType*) override {return S_OK;}
     HRESULT DoRenderSample(IMediaSample* sample) override {
         REFERENCE_TIME start=0,end=0;
         if(FAILED(sample->GetTime(&start,&end))) start=-1;
-        fprintf(out,"%llu,%lld,%ld,%d,%d\n",GetTickCount64()-epoch,start,
-            sample->GetActualDataLength(),sample->IsDiscontinuity()==S_OK,sample->IsSyncPoint()==S_OK);
+        REFERENCE_TIME now=0;
+        if(m_pClock) m_pClock->GetTime(&now);
+        fprintf(out,"%llu,%lld,%ld,%d,%d,%lld\n",GetTickCount64()-epoch,start,
+            sample->GetActualDataLength(),sample->IsDiscontinuity()==S_OK,sample->IsSyncPoint()==S_OK,now);
         if(++count%100==0) fflush(out);
         return S_OK;
     }
