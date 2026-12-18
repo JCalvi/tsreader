@@ -1,0 +1,33 @@
+name: Build TsReader
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  filter:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [Win32, x64]
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile filter and static libraries
+        run: python build.py ${{ matrix.platform }}
+      - name: Check COM registration and activation in matching process
+        shell: pwsh
+        run: |
+          $system = if ('${{ matrix.platform }}' -eq 'Win32') { 'SysWOW64' } else { 'System32' }
+          & "$env:windir\$system\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File ./smoke.ps1 ${{ matrix.platform }}
+          if ($LASTEXITCODE) { throw 'COM smoke test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TsReader-${{ matrix.platform }}
+          path: dist/${{ matrix.platform }}/TsReader.ax
+          if-no-files-found: error
