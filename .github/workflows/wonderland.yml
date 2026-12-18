@@ -1,4 +1,4 @@
-name: Wonderland decoded video timing
+name: Wonderland HEVC late-frame comparison
 on:
   push:
     branches: [test/wonderland]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   probe:
     runs-on: windows-2022
-    timeout-minutes: 18
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -25,12 +25,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50302380705
-          name: TsReader-${{ matrix.platform }}
-          path: filter
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build instrumented filter
+        run: python instrument.py ${{ matrix.platform }}
       - name: Build clocked sample logger
         shell: cmd
         run: |
@@ -46,21 +43,30 @@ jobs:
           curl.exe -fL --retry 2 --max-time 240 -o sample.ts "https://www.hdclub.ua/files/avpedia_test/Samsung_Wonderland_4K_UHD_HDR.ts"
           if ((Get-FileHash sample.ts).Hash -ne '9c1752071275678d1bce1d70d4dd98b8f173bd471385e6ef6c049d696d9544be') { throw 'Sample mismatch' }
       - name: Measure LAV decoded frames
-        timeout-minutes: 6
+        timeout-minutes: 12
         run: |
           $reg = "$env:windir\${{ matrix.system }}\regsvr32.exe"
-          if ((Start-Process $reg -ArgumentList '/s filter\TsReader.ax' -Wait -PassThru).ExitCode) { throw 'Registration failed' }
+          if ((Start-Process $reg -ArgumentList '/s dist\${{ matrix.platform }}\TsReader.ax' -Wait -PassThru).ExitCode) { throw 'Registration failed' }
           curl.exe -fsSL --retry 2 -o lav.zip https://github.com/Nevcairiel/LAVFilters/releases/download/0.83/LAVFilters-0.83-${{ matrix.arch }}.zip
           if ((Get-FileHash lav.zip).Hash -ne '${{ matrix.digest }}') { throw 'LAV archive mismatch' }
           Expand-Archive lav.zip lav
           $ax = (Get-ChildItem lav -Recurse -Filter LAVVideo.ax | Select-Object -First 1).FullName
           if (!$ax -or (Start-Process $reg -ArgumentList "/s `"$ax`"" -Wait -PassThru).ExitCode) { throw 'LAV registration failed' }
           try {
-            .\probe.exe (Resolve-Path sample.ts).Path
-            if ($LASTEXITCODE) { throw 'Probe failed' }
+            foreach ($mode in @('baseline','candidate')) {
+              if ($mode -eq 'baseline') { $env:TS_BASELINE = '1' } else { Remove-Item Env:TS_BASELINE }
+              Write-Host "Testing $mode"
+              .\probe.exe (Resolve-Path sample.ts).Path
+              if ($LASTEXITCODE) { throw 'Probe failed' }
+              foreach ($item in @('video','audio','pin')) {
+                Move-Item "$item.csv" "$mode-$item.csv"
+              }
+              $rows = Import-Csv "$mode-pin.csv" -Header clock,delta,hevc,forced,late,early
+              Write-Host "$mode late drops: $(($rows | Where-Object late -eq '1' | Measure-Object).Count)"
+            }
           } finally {
             Start-Process $reg -ArgumentList "/u /s `"$ax`"" -Wait
-            Start-Process $reg -ArgumentList '/u /s filter\TsReader.ax' -Wait
+            Start-Process $reg -ArgumentList '/u /s dist\${{ matrix.platform }}\TsReader.ax' -Wait
           }
       - uses: actions/upload-artifact@v4
         if: always()
