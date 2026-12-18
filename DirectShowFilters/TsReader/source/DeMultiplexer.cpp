@@ -978,6 +978,13 @@ bool CDeMultiplexer::CheckCompensation(CRefTime rtStartTime)
     m_initialAudioSamples = max(3, m_initialAudioSamples);
     int audSampDurPrefetch = max(PF_LOOP_DELAY_MIN,(int)faudSampleDuration);
     m_prefetchLoopDelay = (DWORD)(min(PF_LOOP_DELAY_MAX, min(vidSampDurPrefetch, audSampDurPrefetch)));
+    // At 20 ms per 128 KiB read, a 52 Mb/s HEVC file has almost no
+    // scheduling margin. Keep the existing queue limits and retry policy.
+    if (!m_filter.IsRTSP() && !m_filter.IsLiveTV() && !m_filter.IsTimeShifting() &&
+        GetVideoServiceType() == SERVICE_TYPE_VIDEO_HEVC)
+    {
+      m_prefetchLoopDelay = PF_LOOP_DELAY_MIN;
+    }
     m_dfAudSampleDuration = faudSampleDuration/1000.0;
 
     LogDebug("demux:CheckCompensation(): Audio Samples : %d, First : %03.3f, Last : %03.3f, buffThresh : %d, pfLoopDel : %d, SampDur : %03.1f ms",cntA, (float)firstAudio.Millisecs()/1000.0f,(float)lastAudio.Millisecs()/1000.0f, m_initialAudioSamples, m_prefetchLoopDelay, (float)faudSampleDuration);

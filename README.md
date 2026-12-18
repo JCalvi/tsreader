@@ -1,12 +1,22 @@
-# TsReader
+# TsReader v1.40
 
 Standalone builds of the MediaPortal DirectShow transport stream source filter for Windows. Choose **Win32** for a 32-bit player (including on 64-bit Windows) or **x64** for a 64-bit player. The filter is a COM component loaded by a DirectShow host. It does not include a player or decoders.
+
+## Changes in v1.40
+
+TsReader checks whether it needs more data every 10 ms during HEVC file playback. This gives high-bitrate recordings more time to fill the audio and video queues between frames. Existing queue limits still control whether a read occurs. Other codecs, live TV, timeshift buffers and RTSP retain their previous scheduling. Automatic speed adjustment and the late-frame cutoff are unchanged.
+
+The Windows file and product versions are both 1.40.0.0. This is the standalone project's version. The upstream MediaPortal source baseline is 1.39.0.
 
 ## Get the filter
 
 Open [Build TsReader](https://github.com/JCalvi/tsreader/actions/workflows/build.yml), select a successful run and download the matching artifact. Extract TsReader.ax to a permanent folder. The upstream projects use the dynamic Microsoft Visual C++ and MFC runtime, so the corresponding Visual C++ v14 Redistributable may be needed. MediaPortal itself is not required to build the filter.
 
 Each job builds one architecture, registers the filter on a disposable Windows runner, creates its COM object and unregisters it before uploading. This checks loading and activation only. Playback, live timeshifting, seeking and channel changes require testing in the intended host.
+
+## Playback test
+
+To repeat the optional test, run Build TsReader manually and select **Run Wonderland playback test**. Each Windows runner downloads the Samsung demo (about 1 GB) and LAV Video 0.83, verifies their SHA-256 hashes and uses the matching build artifact. The test checks that the graph reaches the end of the clip and records decoded video and compressed audio timing in CSV files. Frame counts and gaps depend on runner performance. No screen or sound device is tested.
 
 ## Using an existing installation
 
@@ -35,6 +45,6 @@ python build.py x64
 
 Outputs are `dist/Win32/TsReader.ax` and `dist/x64/TsReader.ax`. Each invocation uses a separate temporary directory because the upstream projects share output paths between architectures.
 
-The [original import](https://github.com/JCalvi/tsreader/commit/d289d6c9529299982cfad182c8cb60cf46f71f46) preserves the TsReader folder from [MediaPortal 1.39.0](https://github.com/MediaPortal/MediaPortal-1/tree/d1f11e283bd918521b1613b3488fe417fa2e5157/DirectShowFilters). The build fetches the pinned upstream BaseClasses, DvbCoreUtils, LiveMedia555 and supporting headers, then compiles the local TsReader sources. It skips the obsolete DirectX 9 NuGet package check in temporary project copies and uses the Windows SDK. The original version header reports file version 5.2.3.43 and product version 1.21.000.0. Use the Git commit and artifact hash to identify a build.
+The [original import](https://github.com/JCalvi/tsreader/commit/d289d6c9529299982cfad182c8cb60cf46f71f46) preserves the TsReader folder from [MediaPortal 1.39.0](https://github.com/MediaPortal/MediaPortal-1/tree/d1f11e283bd918521b1613b3488fe417fa2e5157/DirectShowFilters). The build fetches the pinned upstream BaseClasses, DvbCoreUtils, LiveMedia555 and supporting headers, then compiles the local TsReader sources. It skips the obsolete DirectX 9 NuGet package check in temporary project copies and uses the Windows SDK. Use the Git commit and artifact hash to identify a build.
 
 See [LICENSE](LICENSE) and the individual upstream source notices.

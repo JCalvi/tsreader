@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      wonderland:
+        description: Run Wonderland playback test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -31,3 +36,65 @@ jobs:
           name: TsReader-${{ matrix.platform }}
           path: dist/${{ matrix.platform }}/TsReader.ax
           if-no-files-found: error
+  probe:
+    name: Wonderland (${{ matrix.platform }})
+    needs: filter
+    if: inputs.wonderland || contains(github.event.head_commit.message, '[wonderland]')
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Win32
+            arch: x86
+            digest: 8189505b593f25ff939f4a070135ec09f417d1d505012f79f43cbb247c7f21b2
+            system: SysWOW64
+          - platform: x64
+            arch: x64
+            digest: 0126982f47157bb86a6dbb43c4f332f7f98beba9ad552c19b65f9db2e7d4f186
+            system: System32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: TsReader-${{ matrix.platform }}
+          path: dist/${{ matrix.platform }}
+      - name: Build clocked sample logger
+        shell: cmd
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse --branch Release_1.39.0 https://github.com/MediaPortal/MediaPortal-1.git mp || exit /b 1
+          git -C mp rev-parse HEAD | findstr d1f11e283bd918521b1613b3488fe417fa2e5157 || exit /b 1
+          git -C mp sparse-checkout set DirectShowFilters/baseclasses || exit /b 1
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=${{ matrix.arch }} || exit /b 1
+          set B=mp\DirectShowFilters\baseclasses
+          msbuild %B%\BaseClasses.vcxproj /p:Configuration=Release /p:Platform=${{ matrix.platform }} /v:minimal || exit /b 1
+          cl /EHsc /MD /O2 /DNDEBUG /DUNICODE /D_UNICODE /I%B% tests\probe.cpp %B%\Release\strmbase.lib strmiids.lib winmm.lib ole32.lib oleaut32.lib uuid.lib user32.lib advapi32.lib gdi32.lib || exit /b 1
+      - name: Fetch and verify original demo
+        run: |
+          curl.exe -fL --retry 2 --max-time 240 -o sample.ts "https://www.hdclub.ua/files/avpedia_test/Samsung_Wonderland_4K_UHD_HDR.ts"
+          if ((Get-FileHash sample.ts).Hash -ne '9c1752071275678d1bce1d70d4dd98b8f173bd471385e6ef6c049d696d9544be') { throw 'Sample mismatch' }
+      - name: Measure LAV decoded frames
+        timeout-minutes: 12
+        run: |
+          $reg = "$env:windir\${{ matrix.system }}\regsvr32.exe"
+          if ((Start-Process $reg -ArgumentList '/s dist\${{ matrix.platform }}\TsReader.ax' -Wait -PassThru).ExitCode) { throw 'Registration failed' }
+          curl.exe -fsSL --retry 2 -o lav.zip https://github.com/Nevcairiel/LAVFilters/releases/download/0.83/LAVFilters-0.83-${{ matrix.arch }}.zip
+          if ((Get-FileHash lav.zip).Hash -ne '${{ matrix.digest }}') { throw 'LAV archive mismatch' }
+          Expand-Archive lav.zip lav
+          $ax = (Get-ChildItem lav -Recurse -Filter LAVVideo.ax | Select-Object -First 1).FullName
+          if (!$ax -or (Start-Process $reg -ArgumentList "/s `"$ax`"" -Wait -PassThru).ExitCode) { throw 'LAV registration failed' }
+          try {
+            .\probe.exe (Resolve-Path sample.ts).Path
+            if ($LASTEXITCODE) { throw 'Probe failed' }
+          } finally {
+            Start-Process $reg -ArgumentList "/u /s `"$ax`"" -Wait
+            Start-Process $reg -ArgumentList '/u /s dist\${{ matrix.platform }}\TsReader.ax' -Wait
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.platform }}
+          path: '*.csv'

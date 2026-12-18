@@ -15,14 +15,12 @@
 // along with MediaPortal. If not, see <http://www.gnu.org/licenses/>.
 
 
-// Version numbers (used for resource and log display)
-#define TSREADER_MAJOR_VERSION 5
-#define TSREADER_MID_VERSION 2
-#define TSREADER_VERSION 3
-#define TSREADER_POINT_VERSION 43
-#define TSREADER_VERSION_STR "5.2.3.43\0"
+// Standalone TsReader version used by the Windows resources and log.
+#define TSREADER_MAJOR_VERSION 1
+#define TSREADER_MID_VERSION 40
+#define TSREADER_VERSION 0
+#define TSREADER_POINT_VERSION 0
+#define TSREADER_VERSION_STR "1.40.0.0\0"
 
-#define MP_VERSION 1,21,000,0
-#define MP_VERSION_STR "1.21.000.0\0"
-
-
+#define MP_VERSION TSREADER_MAJOR_VERSION,TSREADER_MID_VERSION,TSREADER_VERSION,TSREADER_POINT_VERSION
+#define MP_VERSION_STR TSREADER_VERSION_STR
