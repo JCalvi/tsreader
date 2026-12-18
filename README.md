@@ -6,17 +6,21 @@ Standalone builds of the MediaPortal DirectShow transport stream source filter f
 
 TsReader checks whether it needs more data every 10 ms during HEVC file playback. This gives high-bitrate recordings more time to fill the audio and video queues between frames. Existing queue limits still control whether a read occurs. Other codecs, live TV, timeshift buffers and RTSP retain their previous scheduling. Automatic speed adjustment and the late-frame cutoff are unchanged.
 
-The Windows file and product versions are both 1.40.0.0. This is the standalone project's version. The upstream MediaPortal source baseline is 1.39.0.
+The initial v1.40 release uses Windows file and product version 1.40.0.0. Automated releases use 1.40.N.0, where N is the GitHub Actions build number. This is the standalone project's version. The upstream MediaPortal source baseline is 1.39.0.
 
 ## Get the filter
 
-Open [Build TsReader](https://github.com/JCalvi/tsreader/actions/workflows/build.yml), select a successful run and download the matching artifact. Extract TsReader.ax to a permanent folder. The upstream projects use the dynamic Microsoft Visual C++ and MFC runtime, so the corresponding Visual C++ v14 Redistributable may be needed. MediaPortal itself is not required to build the filter.
+Download the combined Win32 and x64 ZIP from the [latest release](https://github.com/JCalvi/tsreader/releases/latest). Extract TsReader.ax to a permanent folder. The upstream projects use the dynamic Microsoft Visual C++ and MFC runtime, so the corresponding Visual C++ v14 Redistributable may be needed. MediaPortal itself is not required to build the filter.
 
 Each job builds one architecture, registers the filter on a disposable Windows runner, creates its COM object and unregisters it before uploading. This checks loading and activation only. Playback, live timeshifting, seeking and channel changes require testing in the intended host.
 
+## Automated releases
+
+Every push or manual [Build TsReader](https://github.com/JCalvi/tsreader/actions/workflows/build.yml) run on `main` runs both Windows builds, COM checks and playback tests. Microsoft Defender scans the two filters and combined ZIP. Once all checks pass, GitHub publishes the verified ZIP and SHA-256 checksum as `v1.40.N`, tagged at the tested commit. Re-running an existing build keeps its number and leaves an existing release intact. Other branches cannot publish through this workflow.
+
 ## Playback test
 
-To repeat the optional test, run Build TsReader manually and select **Run Wonderland playback test**. Each Windows runner downloads the Samsung demo (about 1 GB) and LAV Video 0.83, verifies their SHA-256 hashes and uses the matching build artifact. The test checks that the graph reaches the end of the clip and records decoded video and compressed audio timing in CSV files. Frame counts and gaps depend on runner performance. No screen or sound device is tested.
+The playback test runs automatically on main. For other branches, select **Run Wonderland on non-main branches** when starting a manual build. Each Windows runner downloads the Samsung demo (about 1 GB) and LAV Video 0.83, verifies their SHA-256 hashes and uses the matching build artifact. The test checks that the graph reaches the end of the clip and records decoded video and compressed audio timing in CSV files. Frame counts and gaps depend on runner performance. No screen or sound device is tested.
 
 ## Using an existing installation
 
@@ -42,6 +46,8 @@ Use Windows, Visual Studio 2022 with Desktop development with C++, the Windows S
 python build.py Win32
 python build.py x64
 ```
+
+To reproduce the version metadata for a release, add `--build-number N` to each command, replacing N with its build number. Without this option the source version is used.
 
 Outputs are `dist/Win32/TsReader.ax` and `dist/x64/TsReader.ax`. Each invocation uses a separate temporary directory because the upstream projects share output paths between architectures.
 

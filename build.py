@@ -41,9 +41,23 @@ def prepare(work):
     return filters
 
 
-def build(platform):
+def stamp_version(header, number):
+    if not 1 <= number <= 65535:
+        raise ValueError("Build number must fit a Windows version component")
+    text = header.read_text(encoding='utf-8')
+    for old, new in (('#define TSREADER_VERSION 0', f'#define TSREADER_VERSION {number}'),
+                     ('"1.40.0.0', f'"1.40.{number}.0')):
+        if text.count(old) != 1:
+            raise ValueError(f"Unexpected version template in {header}")
+        text = text.replace(old, new)
+    header.write_text(text, encoding='utf-8')
+
+
+def build(platform, number=None):
     with tempfile.TemporaryDirectory(prefix='tsreader-') as temp:
         filters = prepare(pathlib.Path(temp) / 'mp')
+        if number is not None:
+            stamp_version(filters / 'TsReader/source/version.h', number)
         for project in ('baseclasses/BaseClasses', 'TsReader/TsReader'):
             subprocess.run(['msbuild', project + '.vcxproj', '/m:2', '/v:minimal',
                             '/p:Configuration=Release', '/p:Platform=' + platform,
@@ -57,4 +71,6 @@ def build(platform):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=['Win32', 'x64'])
-    build(parser.parse_args().platform)
+    parser.add_argument('--build-number', type=int, help='Release build number for Windows resources')
+    args = parser.parse_args()
+    build(args.platform, args.build_number)

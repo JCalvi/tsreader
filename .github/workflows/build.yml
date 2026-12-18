@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       wonderland:
-        description: Run Wonderland playback test
+        description: Run Wonderland on non-main branches (always runs on main)
         type: boolean
         default: false
 permissions:
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
       - name: Compile filter and static libraries
-        run: python build.py ${{ matrix.platform }}
+        run: python build.py ${{ matrix.platform }} --build-number ${{ github.run_number }}
       - name: Check COM registration and activation in matching process
         shell: pwsh
         run: |
@@ -39,7 +39,7 @@ jobs:
   probe:
     name: Wonderland (${{ matrix.platform }})
     needs: filter
-    if: inputs.wonderland || contains(github.event.head_commit.message, '[wonderland]')
+    if: github.ref == 'refs/heads/main' || inputs.wonderland || contains(github.event.head_commit.message, '[wonderland]')
     runs-on: windows-2022
     timeout-minutes: 25
     strategy:
@@ -98,3 +98,111 @@ jobs:
         with:
           name: timing-${{ matrix.platform }}
           path: '*.csv'
+  package:
+    if: github.ref == 'refs/heads/main'
+    needs: [filter, probe]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.scan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: TsReader-*
+          path: binaries
+      - name: Verify versions and assemble the release ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package/{Win32,x64} publish
+          cp README.md LICENSE package/
+          for arch in Win32 x64; do
+            cp "binaries/TsReader-$arch/TsReader.ax" "package/$arch/"
+          done
+          cd package
+          sha256sum Win32/TsReader.ax x64/TsReader.ax > SHA256SUMS.txt
+          printf 'https://github.com/%s/commit/%s\nBuild %s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" > SOURCE.txt
+          python -m zipfile -c "../publish/TsReader-v1.40.$GITHUB_RUN_NUMBER-Win32-x64.zip" Win32 x64 LICENSE README.md SHA256SUMS.txt SOURCE.txt
+      - name: Scan both filters and the archive with Microsoft Defender
+        id: scan
+        shell: pwsh
+        run: |
+          $version = "1.40.$env:GITHUB_RUN_NUMBER.0"
+          $archive = Get-Item "publish/TsReader-v1.40.$env:GITHUB_RUN_NUMBER-Win32-x64.zip"
+          Update-MpSignature
+          $status = Get-MpComputerStatus
+          $status | Format-List AMEngineVersion,AntivirusSignatureVersion
+          if (!$status.AntivirusEnabled) { throw 'Defender unavailable' }
+          $scanner = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          foreach ($file in (Get-Item 'package/Win32/TsReader.ax','package/x64/TsReader.ax',$archive.FullName)) {
+            if (!$file.Length) { throw 'Empty release file' }
+            if ($file.Extension -eq '.ax' -and ($file.VersionInfo.FileVersion -ne $version -or $file.VersionInfo.ProductVersion -ne $version)) {
+              throw "Wrong version in $file"
+            }
+            $hash = (Get-FileHash $file.FullName).Hash
+            $result = & $scanner -Scan -ScanType 3 -DisableRemediation -File $file.FullName
+            $code = $LASTEXITCODE
+            $result
+            if ($code -ne 0 -or $result -match 'skipped' -or !($result -match 'found no threats\.') -or (Get-FileHash $file.FullName).Hash -ne $hash) {
+              throw "Defender did not confirm a clean scan for $file"
+            }
+          }
+          "digest=$((Get-FileHash $archive.FullName).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: publish/*.zip
+          if-no-files-found: error
+          overwrite: true
+  publish:
+    needs: [filter, probe, package]
+    if: github.ref == 'refs/heads/main' && success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: publish-tsreader-${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+      - name: Publish the tested archive and verify the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v1.40.$GITHUB_RUN_NUMBER"
+          archive="TsReader-$tag-Win32-x64.zip"
+          printf '%s  %s\n' "$DIGEST" "$archive" > "$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          unzip -q "$archive" -d verify
+          (cd verify && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$tag" --json url; then
+            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            echo "$tag already exists. Leaving it unchanged."
+            exit 0
+          fi
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName |
+            jq -r '[.[].tagName | select(test("^v1[.]40[.][0-9]+$")) | split(".")[2] | tonumber] | max // 0')
+          flags=()
+          if (( latest > GITHUB_RUN_NUMBER )); then flags+=(--latest=false); fi
+          cat > notes.md <<EOF
+          Download **$archive**. Use Win32 for a 32-bit player or x64 for a 64-bit player. Installation and rollback instructions are included.
+
+          Both filters passed registration, COM activation and the full Wonderland playback test with LAV Video. Microsoft Defender scanned both binaries and the ZIP. These filters are unsigned.
+
+          [Build and test results]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · [Source commit]($GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA)
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --title "TsReader $tag" "${flags[@]}" \
+            --notes-file notes.md --generate-notes "$archive" "$archive.sha256"
+          gh release download "$tag" --dir downloaded
+          cmp "$archive.sha256" "downloaded/$archive.sha256"
+          (cd downloaded && sha256sum -c "$archive.sha256")
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --json url,assets
