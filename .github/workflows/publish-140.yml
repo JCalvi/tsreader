@@ -14,7 +14,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TARGET: 61d12c33672b76a057496b59fa1ff171c265784d
       RUN: '50313467608'
-      ZIP: TsReader-v1.40-Win32-x64.zip
+      ARCHIVE_NAME: TsReader-v1.40-Win32-x64.zip
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,9 +35,9 @@ jobs:
           c21a927dd7419b20558d36e4cc33eae61babd623d5f9cd6fc06875611765184c  x64/TsReader.ax
           EOF
           sha256sum -c SHA256SUMS.txt
-          zip -9 "../$ZIP" Win32/TsReader.ax x64/TsReader.ax LICENSE README.md SHA256SUMS.txt
+          zip -9 "../$ARCHIVE_NAME" Win32/TsReader.ax x64/TsReader.ax LICENSE README.md SHA256SUMS.txt
           cd ..
-          sha256sum "$ZIP" > "$ZIP.sha256"
+          sha256sum "$ARCHIVE_NAME" > "$ARCHIVE_NAME.sha256"
       - name: Publish and verify the release
         run: |
           set -euo pipefail
@@ -54,12 +54,12 @@ jobs:
 
           [Build and playback test results](https://github.com/JCalvi/tsreader/actions/runs/50313467608)
           EOF
-          gh release create v1.40 "$ZIP" "$ZIP.sha256" --target "$TARGET" --title "TsReader v1.40" --notes-file notes.md
+          gh release create v1.40 "$ARCHIVE_NAME" "$ARCHIVE_NAME.sha256" --target "$TARGET" --title "TsReader v1.40" --notes-file notes.md
           gh release view v1.40 --json url,tagName,isDraft,isPrerelease,assets
           test "$(gh api "repos/$GH_REPO/commits/v1.40" --jq .sha)" = "$TARGET"
           mkdir verify
           cd verify
           gh release download v1.40
-          sha256sum -c "../$ZIP.sha256"
-          unzip -q "$ZIP"
+          sha256sum -c "../$ARCHIVE_NAME.sha256"
+          unzip -q "$ARCHIVE_NAME"
           sha256sum -c ../package/SHA256SUMS.txt
