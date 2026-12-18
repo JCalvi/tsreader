@@ -23,11 +23,20 @@ def traced(work):
             }
             ''' + cutoff)
     reader = src / 'TsReader.cpp'
-    patch(reader, 'if (m_AutoSpeedAdjust > 0)', r'''
-        static const bool autoOn = GetEnvironmentVariableA("TS_BASELINE", NULL, 0) != 0;
-        m_AutoSpeedAdjust = autoOn ? 2 : 0;
-        m_regSlowPlayInPPM = 0;
-        if (m_AutoSpeedAdjust > 0)''')
+    demux = src / 'DeMultiplexer.cpp'
+    loop = 'm_prefetchLoopDelay = (DWORD)(min(PF_LOOP_DELAY_MAX, min(vidSampDurPrefetch, audSampDurPrefetch)));'
+    patch(demux, loop, loop + r'''
+    if (!GetEnvironmentVariableA("TS_BASELINE", NULL, 0) && !m_filter.IsRTSP() &&
+        !m_filter.IsLiveTV() && !m_filter.IsTimeShifting() && GetVideoServiceType() == SERVICE_TYPE_VIDEO_HEVC)
+        m_prefetchLoopDelay = PF_LOOP_DELAY_MIN;
+    ''')
+    patch(demux, 'sizeRead += sizeReadTemp;', r'''
+      sizeRead += sizeReadTemp;
+      static FILE* reads = fopen("reads.csv", "w");
+      if (reads) {
+        fprintf(reads,"%llu,%lu,%d,%d,%d\n",GetTickCount64(),pfLoopDelay,sizeReadTemp,
+            GetAudioBufferCnt(),GetVideoBufferCnt());
+      }''')
     patch(reader, 'DeltaCompensation(playSpeedAdjustInPPM);', r'''
         DeltaCompensation(playSpeedAdjustInPPM);
         static FILE* traceSpeed = fopen("speed.csv", "w");

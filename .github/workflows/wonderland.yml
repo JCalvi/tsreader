@@ -1,4 +1,4 @@
-name: Wonderland automatic speed adjustment comparison
+name: Wonderland prefetch timing with automatic speed adjustment
 on:
   push:
     branches: [test/wonderland]
@@ -21,16 +21,6 @@ jobs:
             system: SysWOW64
           - platform: x64
             first: baseline
-            arch: x64
-            digest: 0126982f47157bb86a6dbb43c4f332f7f98beba9ad552c19b65f9db2e7d4f186
-            system: System32
-          - platform: Win32
-            first: candidate
-            arch: x86
-            digest: 8189505b593f25ff939f4a070135ec09f417d1d505012f79f43cbb247c7f21b2
-            system: SysWOW64
-          - platform: x64
-            first: candidate
             arch: x64
             digest: 0126982f47157bb86a6dbb43c4f332f7f98beba9ad552c19b65f9db2e7d4f186
             system: System32
@@ -73,7 +63,7 @@ jobs:
               Write-Host "Testing $mode"
               .\probe.exe (Resolve-Path sample.ts).Path
               if ($LASTEXITCODE) { throw 'Probe failed' }
-              foreach ($item in @('video','audio','pin','speed')) {
+              foreach ($item in @('video','audio','pin','speed','reads')) {
                 Move-Item "$item.csv" "$mode-$item.csv"
               }
               $rows = Import-Csv "$mode-pin.csv" -Header clock,delta,hevc,forced,late,early
