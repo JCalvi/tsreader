@@ -1,5 +1,5 @@
 // Measure compressed sample delivery with a DirectShow reference clock.
-// No decoder or GPU is involved. Use only on a disposable test runner.
+// Use LAV for video and log compressed audio. Use only on a disposable test runner.
 #include <streams.h>
 #include <atlbase.h>
 #include <cstdio>
@@ -47,7 +47,31 @@ int run(const wchar_t* path) {
         HR(hr);
         CComPtr<IBaseFilter> sink(static_cast<IBaseFilter*>(sinks[i]));
         HR(graph->AddFilter(sink,i?L"Video sink":L"Audio sink"));
-        HR(graph->ConnectDirect(pin,sinks[i]->GetPin(0),nullptr));
+        if(i==0) {
+            HR(graph->ConnectDirect(pin,sinks[i]->GetPin(0),nullptr));
+        } else {
+            const CLSID lav={0xEE30215D,0x164F,0x4A92,{0xA4,0xEB,0x9D,0x4C,0x13,0x39,0x0F,0x9F}};
+            CComPtr<IBaseFilter> decoder;
+            HR(decoder.CoCreateInstance(lav));
+            HR(graph->AddFilter(decoder,L"LAV Video Decoder"));
+            CComPtr<IEnumPins> dp;
+            HR(decoder->EnumPins(&dp));
+            CComPtr<IPin> input,output;
+            while(true){
+                CComPtr<IPin> p;
+                if(dp->Next(1,&p,nullptr)!=S_OK) break;
+                PIN_DIRECTION dir;
+                HR(p->QueryDirection(&dir));
+                if(dir==PINDIR_INPUT && !input) input=p;
+                if(dir==PINDIR_OUTPUT && !output) output=p;
+            }
+            if(!input || !output) return 7;
+            HR(graph->ConnectDirect(pin,input,nullptr));
+            HR(graph->ConnectDirect(output,sinks[i]->GetPin(0),nullptr));
+            CMediaType decoded;
+            HR(output->ConnectionMediaType(&decoded));
+            printf("Decoded video subtype %08lx\n",decoded.subtype.Data1);
+        }
         CMediaType mt;
         HR(pin->ConnectionMediaType(&mt));
         if(mt.majortype!=(i?MEDIATYPE_Video:MEDIATYPE_Audio)) return 4;
@@ -61,7 +85,7 @@ int run(const wchar_t* path) {
     epoch=GetTickCount64();
     HR(control->Run());
     long code=0;
-    HRESULT status=events->WaitForCompletion(195000,&code);
+    HRESULT status=events->WaitForCompletion(270000,&code);
     HR(control->Stop());
     printf("elapsed=%llu ms, status=%08lx, event=%ld, audio=%d, video=%d\n",
         GetTickCount64()-epoch,status,code,sinks[0]->count,sinks[1]->count);
