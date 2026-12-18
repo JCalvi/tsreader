@@ -1,0 +1,65 @@
+name: Publish TsReader v1.40
+on:
+  push:
+    branches: [release/v1.40]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 61d12c33672b76a057496b59fa1ff171c265784d
+      RUN: '50313467608'
+      ZIP: TsReader-v1.40-Win32-x64.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - name: Package verified binaries from the tested commit
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$RUN" --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "$TARGET success"
+          mkdir package
+          cp LICENSE README.md package/
+          cd package
+          for arch in Win32 x64; do
+            gh run download "$RUN" -n "TsReader-$arch" -D "$arch"
+          done
+          cat > SHA256SUMS.txt <<'EOF'
+          1ea501fe49a56739d4b4d54992d242248d140da03f55036aa6148d044a598214  Win32/TsReader.ax
+          c21a927dd7419b20558d36e4cc33eae61babd623d5f9cd6fc06875611765184c  x64/TsReader.ax
+          EOF
+          sha256sum -c SHA256SUMS.txt
+          zip -9 "../$ZIP" Win32/TsReader.ax x64/TsReader.ax LICENSE README.md SHA256SUMS.txt
+          cd ..
+          sha256sum "$ZIP" > "$ZIP.sha256"
+      - name: Publish and verify the release
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          Download **TsReader-v1.40-Win32-x64.zip** below. Choose Win32 for a 32-bit player or x64 for a 64-bit player. The archive includes registration and rollback instructions.
+
+          ### Changes
+          - Reduce the HEVC file read-ahead interval to 10 ms to keep high-bitrate recordings buffered.
+          - Preserve automatic speed compensation, late-frame handling and the existing behaviour for live TV, timeshifting, RTSP and other codecs.
+          - Set the Windows file and product versions to 1.40.0.0.
+
+          ### Verification
+          Both Windows builds passed COM registration and activation. Each delivered 3,863 of 3,864 reference frames in the Samsung Wonderland 4K HDR test with LAV Video 0.83. Neither had a delivery gap above 100 ms between 60 and 159 seconds. Each recorded one 219 ms gap near the end. These are headless measurements. Physical display and audio output remain untested.
+
+          [Build and playback test results](https://github.com/JCalvi/tsreader/actions/runs/50313467608)
+          EOF
+          gh release create v1.40 "$ZIP" "$ZIP.sha256" --target "$TARGET" --title "TsReader v1.40" --notes-file notes.md
+          gh release view v1.40 --json url,tagName,isDraft,isPrerelease,assets
+          test "$(gh api "repos/$GH_REPO/commits/v1.40" --jq .sha)" = "$TARGET"
+          mkdir verify
+          cd verify
+          gh release download v1.40
+          sha256sum -c "../$ZIP.sha256"
+          unzip -q "$ZIP"
+          sha256sum -c ../package/SHA256SUMS.txt
