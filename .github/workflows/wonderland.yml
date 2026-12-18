@@ -1,4 +1,4 @@
-name: Wonderland HEVC late-frame comparison
+name: Wonderland HEVC late-frame comparison (candidate first)
 on:
   push:
     branches: [test/wonderland]
@@ -53,8 +53,8 @@ jobs:
           $ax = (Get-ChildItem lav -Recurse -Filter LAVVideo.ax | Select-Object -First 1).FullName
           if (!$ax -or (Start-Process $reg -ArgumentList "/s `"$ax`"" -Wait -PassThru).ExitCode) { throw 'LAV registration failed' }
           try {
-            foreach ($mode in @('baseline','candidate')) {
-              if ($mode -eq 'baseline') { $env:TS_BASELINE = '1' } else { Remove-Item Env:TS_BASELINE }
+            foreach ($mode in @('candidate','baseline')) {
+              if ($mode -eq 'baseline') { $env:TS_BASELINE = '1' } else { Remove-Item Env:TS_BASELINE -ErrorAction SilentlyContinue }
               Write-Host "Testing $mode"
               .\probe.exe (Resolve-Path sample.ts).Path
               if ($LASTEXITCODE) { throw 'Probe failed' }
