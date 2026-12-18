@@ -1,0 +1,77 @@
+// Measure compressed sample delivery with a DirectShow reference clock.
+// No decoder or GPU is involved. Use only on a disposable test runner.
+#include <streams.h>
+#include <atlbase.h>
+#include <cstdio>
+
+static const CLSID reader = {0xb9559486,0xe1bb,0x45d3,{0xa2,0xa2,0x9a,0x7a,0xfe,0x49,0xb2,0x3f}};
+#define HR(expr) do { HRESULT result=(expr); if(FAILED(result)){printf("%s failed %08lx\n",#expr,result); return 1;} } while(0)
+static ULONGLONG epoch;
+class Sink final : public CBaseRenderer {
+public:
+    FILE *out;
+    int count=0;
+    Sink(HRESULT* hr,const char* path):CBaseRenderer(CLSID_NULL,L"Sample logger",nullptr,hr) {
+        out=fopen(path,"w");
+        if(!out) *hr=E_FAIL;
+        else fprintf(out,"wall_ms,pts_100ns,bytes,discontinuity,sync\n");
+    }
+    ~Sink() { if(out) fclose(out); }
+    HRESULT CheckMediaType(const CMediaType*) override {return S_OK;}
+    HRESULT DoRenderSample(IMediaSample* sample) override {
+        REFERENCE_TIME start=0,end=0;
+        if(FAILED(sample->GetTime(&start,&end))) start=-1;
+        fprintf(out,"%llu,%lld,%ld,%d,%d\n",GetTickCount64()-epoch,start,
+            sample->GetActualDataLength(),sample->IsDiscontinuity()==S_OK,sample->IsSyncPoint()==S_OK);
+        if(++count%100==0) fflush(out);
+        return S_OK;
+    }
+};
+int run(const wchar_t* path) {
+    CComPtr<IGraphBuilder> graph;
+    CComPtr<IBaseFilter> src;
+    HR(graph.CoCreateInstance(CLSID_FilterGraph));
+    HR(src.CoCreateInstance(reader));
+    HR(graph->AddFilter(src,L"TsReader"));
+    CComQIPtr<IFileSourceFilter> file(src);
+    if(!file) return 2;
+    HR(file->Load(path,nullptr));
+    CComPtr<IEnumPins> pins;
+    HR(src->EnumPins(&pins));
+    Sink* sinks[2];
+    for(int i=0;i<2;i++){
+        CComPtr<IPin> pin;
+        if(pins->Next(1,&pin,nullptr)!=S_OK) return 3;
+        HRESULT hr=S_OK;
+        sinks[i]=new Sink(&hr,i?"video.csv":"audio.csv");
+        HR(hr);
+        CComPtr<IBaseFilter> sink(static_cast<IBaseFilter*>(sinks[i]));
+        HR(graph->AddFilter(sink,i?L"Video sink":L"Audio sink"));
+        HR(graph->ConnectDirect(pin,sinks[i]->GetPin(0),nullptr));
+        CMediaType mt;
+        HR(pin->ConnectionMediaType(&mt));
+        if(mt.majortype!=(i?MEDIATYPE_Video:MEDIATYPE_Audio)) return 4;
+        printf("Connected pin %d subtype %08lx\n",i,mt.subtype.Data1);
+    }
+    CComQIPtr<IMediaControl> control(graph);
+    CComQIPtr<IMediaEvent> events(graph);
+    CComQIPtr<IMediaFilter> media(graph);
+    HR(media->SetSyncSource(nullptr));
+    HR(graph->SetDefaultSyncSource());
+    epoch=GetTickCount64();
+    HR(control->Run());
+    long code=0;
+    HRESULT status=events->WaitForCompletion(195000,&code);
+    HR(control->Stop());
+    printf("elapsed=%llu ms, status=%08lx, event=%ld, audio=%d, video=%d\n",
+        GetTickCount64()-epoch,status,code,sinks[0]->count,sinks[1]->count);
+    for(auto s:sinks) fflush(s->out);
+    return code==EC_COMPLETE && sinks[0]->count && sinks[1]->count ? 0:5;
+}
+int wmain(int argc,wchar_t** argv){
+    if(argc!=2) return 6;
+    HR(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+    int result=run(argv[1]);
+    CoUninitialize();
+    return result;
+}

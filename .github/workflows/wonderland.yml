@@ -1,0 +1,61 @@
+name: Wonderland source timing
+on:
+  push:
+    branches: [test/wonderland]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Win32
+            arch: x86
+            system: SysWOW64
+          - platform: x64
+            arch: x64
+            system: System32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50302380705
+          name: TsReader-${{ matrix.platform }}
+          path: filter
+      - name: Build clocked sample logger
+        shell: cmd
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse --branch Release_1.39.0 https://github.com/MediaPortal/MediaPortal-1.git mp || exit /b 1
+          git -C mp rev-parse HEAD | findstr d1f11e283bd918521b1613b3488fe417fa2e5157 || exit /b 1
+          git -C mp sparse-checkout set DirectShowFilters/baseclasses || exit /b 1
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=${{ matrix.arch }} || exit /b 1
+          set B=mp\DirectShowFilters\baseclasses
+          msbuild %B%\BaseClasses.vcxproj /p:Configuration=Release /p:Platform=${{ matrix.platform }} /v:minimal || exit /b 1
+          cl /EHsc /MD /O2 /DNDEBUG /DUNICODE /D_UNICODE /I%B% probe.cpp %B%\Release\strmbase.lib strmiids.lib winmm.lib ole32.lib oleaut32.lib uuid.lib user32.lib advapi32.lib gdi32.lib || exit /b 1
+      - name: Fetch and verify original demo
+        run: |
+          curl.exe -fL --retry 2 --max-time 240 -o sample.ts "https://www.hdclub.ua/files/avpedia_test/Samsung_Wonderland_4K_UHD_HDR.ts"
+          if ((Get-FileHash sample.ts).Hash -ne '9c1752071275678d1bce1d70d4dd98b8f173bd471385e6ef6c049d696d9544be') { throw 'Sample mismatch' }
+      - name: Measure compressed samples
+        timeout-minutes: 5
+        run: |
+          $reg = "$env:windir\${{ matrix.system }}\regsvr32.exe"
+          if ((Start-Process $reg -ArgumentList '/s filter\TsReader.ax' -Wait -PassThru).ExitCode) { throw 'Registration failed' }
+          try {
+            .\probe.exe (Resolve-Path sample.ts).Path
+            if ($LASTEXITCODE) { throw 'Probe failed' }
+          } finally {
+            Start-Process $reg -ArgumentList '/u /s filter\TsReader.ax' -Wait
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.platform }}
+          path: '*.csv'
